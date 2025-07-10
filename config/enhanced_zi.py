@@ -44,7 +44,7 @@ if args.config_help:
 historical_date = pd.to_datetime('2019-06-28')
 midnight = historical_date
 
-log_dir = "/home/aibull/aiemu/WORKSPACES/nazar-workspace/abides-2/abides/nazar-log"
+log_dir = "log/enhanced_zi"
 book_freq = args.book_freq
 sigma_n = args.obs_noise
 log_orders = args.log_orders

@@ -365,7 +365,7 @@ class ExchangeAgent(FinancialAgent):
 
       # Belirli aralıklarla CSV'ye kaydet (her 50 mesajda bir)
       if len(self.df_received_messages) % 50 == 0:
-          self.df_received_messages.to_csv("order_book_messages.csv", index=False)
+          self.df_received_messages.to_csv("log/order_book_messages.csv", index=False)
     
     
   def updateSubscriptionDict(self, msg, currentTime):
@@ -393,7 +393,7 @@ class ExchangeAgent(FinancialAgent):
         levels, freq, last_agent_update = values[0], values[1], values[2]
         orderbook_last_update = self.order_books[symbol].last_update_ts
         if (freq == 0) or \
-           ((orderbook_last_update > last_agent_update) and ((orderbook_last_update - last_agent_update).delta >= freq)):
+           ((orderbook_last_update > last_agent_update) and ((orderbook_last_update - last_agent_update).total_seconds() * 1e9 >= freq)):
           self.sendMessage(agent_id, Message({"msg": "MARKET_DATA",
                                               "symbol": symbol,
                                               "bids": self.order_books[symbol].getInsideBids(levels),
@@ -512,7 +512,7 @@ class ExchangeAgent(FinancialAgent):
 
     # Belirli aralıklarla CSV'ye kaydet (her 50 mesajda bir)
     if len(self.df_sent_messages) % 50 == 0:
-        self.df_sent_messages.to_csv("exchange_sent_messages.csv", index=False)
+        self.df_sent_messages.to_csv("log/exchange_sent_messages.csv", index=False)
 
 
   # Simple accessor methods for the market open and close times.
