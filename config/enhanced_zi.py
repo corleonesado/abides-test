@@ -8,6 +8,7 @@ from model.LatencyModel import LatencyModel
 from util.order import LimitOrder
 from util.oracle.SparseMeanRevertingOracle import SparseMeanRevertingOracle
 from util import util
+from util.pcap_exporter import PCAPExporter
 
 import numpy as np
 import pandas as pd
@@ -294,6 +295,8 @@ class OrderLogger:
 # Initialize loggers - they will always create files
 itch_logger = ITCHMessageLogger(log_dir)
 order_logger = OrderLogger(log_dir)
+# Initialize PCAP exporter
+pcap_exporter = PCAPExporter(log_dir)
 
 # Store original kernel sendMessage function
 original_sendMessage = kernel.sendMessage
@@ -303,7 +306,6 @@ def itch_message_interceptor(sender_id, recipient_id, msg, delay=0):
     if sender_id == 0:  # Exchange Agent
         sender_name = "EXCHANGE_AGENT"
         recipient_name = agents[recipient_id].name if recipient_id < len(agents) else f"Agent_{recipient_id}"
-        
         itch_logger.log_message(
             timestamp=kernel.currentTime,
             sender_id=sender_id,
@@ -312,7 +314,13 @@ def itch_message_interceptor(sender_id, recipient_id, msg, delay=0):
             sender_name=sender_name,
             recipient_name=recipient_name
         )
-    
+        # Export to PCAP as UDP packet
+        pcap_exporter.log_message(
+            timestamp=kernel.currentTime,
+            sender_id=sender_id,
+            recipient_id=recipient_id,
+            msg_body=msg.body
+        )
     # Also log order-related messages from agents to exchange
     elif recipient_id == 0 and msg.body.get('msg') in ['LIMIT_ORDER', 'MARKET_ORDER', 'CANCEL_ORDER']:
         sender_name = agents[sender_id].name if sender_id < len(agents) else f"Agent_{sender_id}"
@@ -325,7 +333,13 @@ def itch_message_interceptor(sender_id, recipient_id, msg, delay=0):
                 action=msg.body.get('msg'),
                 order=order
             )
-    
+            # Export to PCAP as UDP packet
+            pcap_exporter.log_message(
+                timestamp=kernel.currentTime,
+                sender_id=sender_id,
+                recipient_id=recipient_id,
+                msg_body=msg.body
+            )
     # Call original function
     original_sendMessage(sender_id, recipient_id, msg, delay)
 
@@ -366,6 +380,7 @@ finally:
     # Ensure all loggers are closed
     itch_logger.close()
     order_logger.close()
+    pcap_exporter.close()
 
 print("Simulation complete with full logging!")
 print(f"Log files saved in: {log_dir}")
