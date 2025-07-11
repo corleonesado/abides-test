@@ -10,8 +10,8 @@ import numpy as np
 
 class PCAPExporter:
     """
-    PCAP Exporter for ABIDES market data messages.
-    Creates UDP packets from market data and saves them to PCAP format.
+    PCAP Exporter for ABIDES market data messages with MoldUDP64 protocol support.
+    Creates UDP packets from market data and saves them to PCAP format using MoldUDP64.
     """
     
     def __init__(self, log_directory: str, file_name: str = "market_data.pcap"):
@@ -38,6 +38,10 @@ class PCAPExporter:
         self.base_port = 50000
         self.exchange_ip = "192.168.1.100"
         self.agent_base_ip = "192.168.1.101"
+        
+        # MoldUDP64 specific fields
+        self.session_id = "SESSION01"  # Session identifier (10 bytes)
+        self.sequence_number = 1  # Sequence number for messages (8 bytes)
         
         self.last_seconds_message = 0  # Track last second we sent a T message
         self.seconds_messages_enabled = True  # Enable/disable seconds messages
@@ -124,17 +128,53 @@ class PCAPExporter:
         
         return ~checksum & 0xFFFF
     
+    def _create_moldudp64_header(self, sequence_number: int, message_count: int) -> bytes:
+        """Create MoldUDP64 Downstream Packet Header (20 bytes)."""
+        session_bytes = str(self.session_id).encode('utf-8')
+        session_bytes = session_bytes.ljust(10, b'\x00')  # Pad to 10 bytes
+        
+        return struct.pack('>10sQH', session_bytes, sequence_number, message_count)
+    
+    def _create_moldudp64_message_block(self, message_data: bytes) -> bytes:
+        """Create MoldUDP64 Message Block."""
+        message_length = len(message_data)
+        return struct.pack('>H', message_length) + message_data
+    
     def _create_market_data_packet(self, timestamp: float, sender_id: int, 
-                                 recipient_id: int, msg_body: Dict[str, Any]) -> bytes:
-        """Create a UDP packet containing market data message."""
+                                 recipient_id: int, messages: List[Dict[str, Any]]) -> Optional[bytes]:
+        """Create a UDP packet containing market data message(s) with MoldUDP64 header.
+        """
+        # Ensure messages is always a list
+        if not isinstance(messages, list):
+            messages = [messages]
         
-        # Create message payload
-        msg_type = msg_body.get('msg', 'UNKNOWN')
+        # Create message blocks for each message, only for known types
+        message_blocks = []
+        for msg_body in messages:
+            msg_type = msg_body.get('msg', 'UNKNOWN')
+            
+            if msg_type == 'ORDER_EXECUTED':
+                payload = self._create_order_executed_payload(msg_body)
+            elif msg_type == 'ORDER_CANCELLED':
+                payload = self._create_order_cancelled_payload(msg_body)
+            else:
+                continue  # Skip unknown message types
+            
+            # Create message block for this message
+            message_block = self._create_moldudp64_message_block(payload)
+            message_blocks.append(message_block)
         
-        if msg_type == 'ORDER_EXECUTED':
-            payload = self._create_order_executed_payload(msg_body)
-        elif msg_type == 'ORDER_CANCELLED':
-            payload = self._create_order_cancelled_payload(msg_body)
+        if not message_blocks:
+            return None  # No valid messages, do not create a packet
+        
+        # Create MoldUDP64 header (20 bytes)
+        moldudp64_header = self._create_moldudp64_header(self.sequence_number, len(message_blocks))
+        
+        # Combine all message blocks
+        all_message_blocks = b''.join(message_blocks)
+        
+        # Combine MoldUDP64 header with all message blocks
+        moldudp64_payload = moldudp64_header + all_message_blocks
         
         # Determine source and destination
         if sender_id == 0:  # Exchange
@@ -152,11 +192,11 @@ class PCAPExporter:
         ethernet_header = self._create_ethernet_header(
             "00:1B:21:C0:8F:E0", "00:1B:21:C0:8F:E1"
         )
-        ip_header = self._create_ip_header(src_ip, dst_ip, len(payload))
-        udp_header = self._create_udp_header(src_port, dst_port, len(payload))
+        ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
+        udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
         
         # Combine all layers
-        packet = ethernet_header + ip_header + udp_header + payload
+        packet = ethernet_header + ip_header + udp_header + moldudp64_payload
         
         return packet
 
@@ -224,19 +264,31 @@ class PCAPExporter:
         message = struct.pack('<cI', b'T', unix_timestamp)
         return message
     
-    def log_message(self, timestamp: pd.Timestamp, sender_id: int, 
-                   recipient_id: int, msg_body: Dict[str, Any]):
-        """Log a message as a UDP packet in PCAP format."""
+    def log_messages(self, timestamp: pd.Timestamp, sender_id: int, 
+                    recipient_id: int, messages: List[Dict[str, Any]]):
+        """Log messages as UDP packets in PCAP format."""
         try:
             unix_timestamp = timestamp.timestamp()
             current_second = int(unix_timestamp)
+            
+            # Handle seconds messages if enabled
             if (self.seconds_messages_enabled and 
                 current_second > self.last_seconds_message):
                 real_unix_timestamp = int(time.time())
                 self._send_seconds_message(real_unix_timestamp)
                 self.last_seconds_message = current_second
             
-            packet = self._create_market_data_packet(unix_timestamp, sender_id, recipient_id, msg_body)
+            # Ensure messages is always a list
+            if not isinstance(messages, list):
+                messages = [messages]
+            
+            # Create packet with message(s)
+            packet = self._create_market_data_packet(
+                unix_timestamp, sender_id, recipient_id, messages
+            )
+            
+            if packet is None:
+                return  # No valid messages, do not write packet
             
             self._write_packet_header(unix_timestamp, len(packet))
             
@@ -244,16 +296,26 @@ class PCAPExporter:
             self.pcap_file.flush()
             
             self.packet_count += 1
-            self.message_count += 1
+            self.message_count += len(messages)
+            self.sequence_number += 1  # Increment sequence number for next packet
             
         except Exception as e:
             print(f"Error creating PCAP packet: {e}")
     
     def _send_seconds_message(self, unix_timestamp: int):
-        """Send a seconds message to all agents."""
+        """Send a seconds message to all agents with MoldUDP64 header."""
         try:
             # Create seconds message payload
             payload = self._create_seconds_message_payload(unix_timestamp)
+            
+            # Create MoldUDP64 header (20 bytes)
+            moldudp64_header = self._create_moldudp64_header(self.sequence_number, 1)
+            
+            # Create MoldUDP64 message block
+            message_block = self._create_moldudp64_message_block(payload)
+            
+            # Combine MoldUDP64 header with message block
+            moldudp64_payload = moldudp64_header + message_block
             
             # Create packet (broadcast from exchange to all agents)
             # Use a special broadcast IP for seconds messages
@@ -266,11 +328,11 @@ class PCAPExporter:
             ethernet_header = self._create_ethernet_header(
                 "00:1B:21:C0:8F:E0", "FF:FF:FF:FF:FF:FF"  # Broadcast MAC
             )
-            ip_header = self._create_ip_header(src_ip, dst_ip, len(payload))
-            udp_header = self._create_udp_header(src_port, dst_port, len(payload))
+            ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
+            udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
             
             # Combine all layers
-            packet = ethernet_header + ip_header + udp_header + payload
+            packet = ethernet_header + ip_header + udp_header + moldudp64_payload
             
             # Write packet header
             self._write_packet_header(unix_timestamp, len(packet))
@@ -280,6 +342,7 @@ class PCAPExporter:
             self.pcap_file.flush()
             
             self.packet_count += 1
+            self.sequence_number += 1  # Increment sequence number for next message
             print(f"Sent seconds message: T|{unix_timestamp}")
             
         except Exception as e:
@@ -289,6 +352,8 @@ class PCAPExporter:
         """Close the PCAP file."""
         if self.pcap_file:
             self.pcap_file.close()
-            print(f"PCAP file saved: {self.pcap_file_path}")
+            print(f"MoldUDP64 PCAP file saved: {self.pcap_file_path}")
             print(f"Total packets written: {self.packet_count}")
             print(f"Total messages processed: {self.message_count}")
+            print(f"Final sequence number: {self.sequence_number}")
+            print(f"Session ID: {self.session_id}")
