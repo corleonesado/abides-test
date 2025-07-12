@@ -14,6 +14,10 @@ class PCAPExporter:
     Creates UDP packets from market data and saves them to PCAP format using MoldUDP64.
     """
     
+    # Constants
+    AKBANK_ORDER_BOOK_ID = 70796
+    DEFAULT_ORDER_ID = 123
+    
     def __init__(self, log_directory: str, file_name: str = "market_data.pcap"):
         """
         Initialize PCAP exporter.
@@ -141,40 +145,27 @@ class PCAPExporter:
         return struct.pack('>H', message_length) + message_data
     
     def _create_market_data_packet(self, timestamp: float, sender_id: int, 
-                                 recipient_id: int, messages: List[Dict[str, Any]]) -> Optional[bytes]:
-        """Create a UDP packet containing market data message(s) with MoldUDP64 header.
+                                 recipient_id: int, message: Dict[str, Any]) -> Optional[bytes]:
+        """Create a UDP packet containing a single market data message with MoldUDP64 header.
         """
-        # Ensure messages is always a list
-        if not isinstance(messages, list):
-            messages = [messages]
+        # Process single message, only for known types
+        msg_type = message.get('msg', 'UNKNOWN')
         
-        # Create message blocks for each message, only for known types
-        message_blocks = []
-        for msg_body in messages:
-            msg_type = msg_body.get('msg', 'UNKNOWN')
-            
-            if msg_type == 'ORDER_EXECUTED':
-                payload = self._create_order_executed_payload(msg_body)
-            elif msg_type == 'ORDER_CANCELLED':
-                payload = self._create_order_cancelled_payload(msg_body)
-            else:
-                continue  # Skip unknown message types
-            
-            # Create message block for this message
-            message_block = self._create_moldudp64_message_block(payload)
-            message_blocks.append(message_block)
+        if msg_type == 'ORDER_EXECUTED':
+            payload = self._create_order_executed_payload(message)
+        elif msg_type == 'ORDER_CANCELLED':
+            payload = self._create_order_cancelled_payload(message)
+        else:
+            return None  # Skip unknown message types
         
-        if not message_blocks:
-            return None  # No valid messages, do not create a packet
+        # Create message block for this message
+        message_block = self._create_moldudp64_message_block(payload)
         
-        # Create MoldUDP64 header (20 bytes)
-        moldudp64_header = self._create_moldudp64_header(self.sequence_number, len(message_blocks))
+        # Create MoldUDP64 header (20 bytes) - always 1 message
+        moldudp64_header = self._create_moldudp64_header(self.sequence_number, 1)
         
-        # Combine all message blocks
-        all_message_blocks = b''.join(message_blocks)
-        
-        # Combine MoldUDP64 header with all message blocks
-        moldudp64_payload = moldudp64_header + all_message_blocks
+        # Combine MoldUDP64 header with message block
+        moldudp64_payload = moldudp64_header + message_block
         
         # Determine source and destination
         if sender_id == 0:  # Exchange
@@ -209,15 +200,29 @@ class PCAPExporter:
         - Order ID (8 bytes): Numeric order ID
         - Order book ID (4 bytes): Numeric order book identifier
         - Side (1 byte): "B" for buy, "S" for sell
+        - Executed Quantity (8 bytes): Numeric quantity being executed
+        - Match ID (8 bytes): Numeric system-assigned match ID
+        - Combo Group ID (4 bytes): Numeric combo group identifier
+        - Reserved (7 bytes): Reserved field
+        - Reserved (7 bytes): Reserved field
         """
         order = msg_body.get('order')
         if not order:
             return b"ORDER_EXECUTED|NO_ORDER"
         
         # Extract order details
-        order_id = getattr(order, 'order_id', 0)
-        order_book_id = getattr(order, 'order_book_id', 1)  # Default to 1 if not specified
+        order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
+        order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
         side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
+        
+        # Get executed quantity (default to 1 if not available)
+        executed_quantity = msg_body.get('executed_quantity', 1)
+        
+        # Get match ID (default to 0 if not available)
+        match_id = msg_body.get('match_id', 0)
+        
+        # Get combo group ID (default to 0 if not available)
+        combo_group_id = msg_body.get('combo_group_id', 0)
         
         # Get timestamp nanoseconds (use current time if not available)
         timestamp_ns = msg_body.get('timestamp_ns', 0)
@@ -225,7 +230,9 @@ class PCAPExporter:
             import time
             timestamp_ns = int(time.time() * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
         
-        payload = struct.pack('<cIQIc', b'E', timestamp_ns, order_id, order_book_id, side.encode('utf-8'))
+        payload = struct.pack('<cIQIcQQI7s7s', 
+            b'E', timestamp_ns, order_id, order_book_id, side.encode('utf-8'),executed_quantity, match_id, combo_group_id, b'\x00'*7, b'\x00'*7
+        )
         return payload
     
     def _create_order_cancelled_payload(self, msg_body: Dict[str, Any]) -> bytes:
@@ -242,8 +249,8 @@ class PCAPExporter:
             return b"ORDER_CANCELLED|NO_ORDER"
         
         # Extract order details
-        order_id = getattr(order, 'order_id', 0)
-        order_book_id = getattr(order, 'order_book_id', 1)  # Default to 1 if not specified
+        order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
+        order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
         side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
         
         # Get timestamp nanoseconds (use current time if not available)
@@ -252,7 +259,9 @@ class PCAPExporter:
             import time
             timestamp_ns = int(time.time() * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
         
-        payload = struct.pack('<cIQIc', b'D', timestamp_ns, order_id, order_book_id, side.encode('utf-8'))
+        payload = struct.pack('<cIQIc', 
+            b'D', timestamp_ns, order_id, order_book_id, side.encode('utf-8')
+        )
         return payload
     
     def _create_seconds_message_payload(self, unix_timestamp: int) -> bytes:
@@ -264,9 +273,9 @@ class PCAPExporter:
         message = struct.pack('<cI', b'T', unix_timestamp)
         return message
     
-    def log_messages(self, timestamp: pd.Timestamp, sender_id: int, 
-                    recipient_id: int, messages: List[Dict[str, Any]]):
-        """Log messages as UDP packets in PCAP format."""
+    def log_message(self, timestamp: pd.Timestamp, sender_id: int, 
+                   recipient_id: int, message: Dict[str, Any]):
+        """Log a single message as UDP packet in PCAP format."""
         try:
             unix_timestamp = timestamp.timestamp()
             current_second = int(unix_timestamp)
@@ -278,17 +287,13 @@ class PCAPExporter:
                 self._send_seconds_message(real_unix_timestamp)
                 self.last_seconds_message = current_second
             
-            # Ensure messages is always a list
-            if not isinstance(messages, list):
-                messages = [messages]
-            
-            # Create packet with message(s)
+            # Create packet with single message
             packet = self._create_market_data_packet(
-                unix_timestamp, sender_id, recipient_id, messages
+                unix_timestamp, sender_id, recipient_id, message
             )
             
             if packet is None:
-                return  # No valid messages, do not write packet
+                return  # No valid message, do not write packet
             
             self._write_packet_header(unix_timestamp, len(packet))
             
@@ -296,7 +301,7 @@ class PCAPExporter:
             self.pcap_file.flush()
             
             self.packet_count += 1
-            self.message_count += len(messages)
+            self.message_count += 1
             self.sequence_number += 1  # Increment sequence number for next packet
             
         except Exception as e:

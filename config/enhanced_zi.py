@@ -315,11 +315,11 @@ def itch_message_interceptor(sender_id, recipient_id, msg, delay=0):
             recipient_name=recipient_name
         )
         # Export to PCAP as UDP packet
-        pcap_exporter.log_messages(
+        pcap_exporter.log_message(
             timestamp=kernel.currentTime,
             sender_id=sender_id,
             recipient_id=recipient_id,
-            messages=[msg.body]
+            message=msg.body
         )
     # Also log order-related messages from agents to exchange
     elif recipient_id == 0 and msg.body.get('msg') in ['LIMIT_ORDER', 'MARKET_ORDER', 'CANCEL_ORDER']:
@@ -334,11 +334,11 @@ def itch_message_interceptor(sender_id, recipient_id, msg, delay=0):
                 order=order
             )
             # Export to PCAP as UDP packet
-            pcap_exporter.log_messages(
+            pcap_exporter.log_message(
                 timestamp=kernel.currentTime,
                 sender_id=sender_id,
                 recipient_id=recipient_id,
-                messages=[msg.body]
+                message=msg.body
             )
     # Call original function
     original_sendMessage(sender_id, recipient_id, msg, delay)
