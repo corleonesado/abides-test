@@ -297,6 +297,7 @@ itch_logger = ITCHMessageLogger(log_dir)
 order_logger = OrderLogger(log_dir)
 # Initialize PCAP exporter
 pcap_exporter = PCAPExporter(log_dir)
+kernel.pcap_exporter = pcap_exporter
 
 # Store original kernel sendMessage function
 original_sendMessage = kernel.sendMessage

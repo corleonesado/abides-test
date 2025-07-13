@@ -273,19 +273,11 @@ class PCAPExporter:
         message = struct.pack('<cI', b'T', unix_timestamp)
         return message
     
-    def log_message(self, timestamp: pd.Timestamp, sender_id: int, 
+    def log_message(self, timestamp, sender_id: int, 
                    recipient_id: int, message: Dict[str, Any]):
         """Log a single message as UDP packet in PCAP format."""
         try:
             unix_timestamp = timestamp.timestamp()
-            current_second = int(unix_timestamp)
-            
-            # Handle seconds messages if enabled
-            if (self.seconds_messages_enabled and 
-                current_second > self.last_seconds_message):
-                real_unix_timestamp = int(time.time())
-                self._send_seconds_message(real_unix_timestamp)
-                self.last_seconds_message = current_second
             
             # Create packet with single message
             packet = self._create_market_data_packet(
@@ -306,6 +298,12 @@ class PCAPExporter:
             
         except Exception as e:
             print(f"Error creating PCAP packet: {e}")
+    
+    def maybe_send_seconds_message(self, timestamp):
+        unix_timestamp = int(timestamp.timestamp())
+        if self.seconds_messages_enabled and unix_timestamp > self.last_seconds_message:
+            self._send_seconds_message(unix_timestamp)
+            self.last_seconds_message = unix_timestamp
     
     def _send_seconds_message(self, unix_timestamp: int):
         """Send a seconds message to all agents with MoldUDP64 header."""
