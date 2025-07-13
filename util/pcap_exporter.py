@@ -152,9 +152,9 @@ class PCAPExporter:
         msg_type = message.get('msg', 'UNKNOWN')
         
         if msg_type == 'ORDER_EXECUTED':
-            payload = self._create_order_executed_payload(message)
+            payload = self._create_order_executed_payload(message, timestamp)
         elif msg_type == 'ORDER_CANCELLED':
-            payload = self._create_order_cancelled_payload(message)
+            payload = self._create_order_cancelled_payload(message, timestamp)
         else:
             return None  # Skip unknown message types
         
@@ -192,7 +192,7 @@ class PCAPExporter:
         return packet
 
     
-    def _create_order_executed_payload(self, msg_body: Dict[str, Any]) -> bytes:
+    def _create_order_executed_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
         """Create payload for ORDER_EXECUTED messages.
         Protocol format:
         - Message Type (1 byte): "E"
@@ -224,18 +224,15 @@ class PCAPExporter:
         # Get combo group ID (default to 0 if not available)
         combo_group_id = msg_body.get('combo_group_id', 0)
         
-        # Get timestamp nanoseconds (use current time if not available)
-        timestamp_ns = msg_body.get('timestamp_ns', 0)
-        if timestamp_ns == 0:
-            import time
-            timestamp_ns = int(time.time() * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
+        # Get timestamp nanoseconds from the timestamp parameter
+        timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
         
         payload = struct.pack('<cIQIcQQI7s7s', 
             b'E', timestamp_ns, order_id, order_book_id, side.encode('utf-8'),executed_quantity, match_id, combo_group_id, b'\x00'*7, b'\x00'*7
         )
         return payload
     
-    def _create_order_cancelled_payload(self, msg_body: Dict[str, Any]) -> bytes:
+    def _create_order_cancelled_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
         """Create payload for ORDER_CANCELLED messages (Order Delete Message).
         Protocol format:
         - Message Type (1 byte): "D"
@@ -253,11 +250,8 @@ class PCAPExporter:
         order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
         side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
         
-        # Get timestamp nanoseconds (use current time if not available)
-        timestamp_ns = msg_body.get('timestamp_ns', 0)
-        if timestamp_ns == 0:
-            import time
-            timestamp_ns = int(time.time() * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
+        # Get timestamp nanoseconds from the timestamp parameter
+        timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
         
         payload = struct.pack('<cIQIc', 
             b'D', timestamp_ns, order_id, order_book_id, side.encode('utf-8')
