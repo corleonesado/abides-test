@@ -3,7 +3,7 @@ import socket
 import time
 import os
 from datetime import datetime
-from typing import Dict, List, Tuple, Any, Optional
+from typing import Dict, List, Tuple, Any
 import pandas as pd
 import numpy as np
 
@@ -49,6 +49,9 @@ class PCAPExporter:
         
         self.last_seconds_message = 0  # Track last second we sent a T message
         self.seconds_messages_enabled = True  # Enable/disable seconds messages
+
+        self._msg_buffer = []
+        self._buffer_timestamp = None
         
         print(f"PCAP exporter initialized: {self.pcap_file_path}")
     
@@ -144,54 +147,7 @@ class PCAPExporter:
         message_length = len(message_data)
         return struct.pack('>H', message_length) + message_data
     
-    def _create_market_data_packet(self, timestamp: float, sender_id: int, 
-                                 recipient_id: int, message: Dict[str, Any]) -> Optional[bytes]:
-        """Create a UDP packet containing a single market data message with MoldUDP64 header.
-        """
-        # Process single message, only for known types
-        msg_type = message.get('msg', 'UNKNOWN')
-        
-        if msg_type == 'ORDER_EXECUTED':
-            payload = self._create_order_executed_payload(message, timestamp)
-        elif msg_type == 'ORDER_CANCELLED':
-            payload = self._create_order_cancelled_payload(message, timestamp)
-        else:
-            return None  # Skip unknown message types
-        
-        # Create message block for this message
-        message_block = self._create_moldudp64_message_block(payload)
-        
-        # Create MoldUDP64 header (20 bytes) - always 1 message
-        moldudp64_header = self._create_moldudp64_header(self.sequence_number, 1)
-        
-        # Combine MoldUDP64 header with message block
-        moldudp64_payload = moldudp64_header + message_block
-        
-        # Determine source and destination
-        if sender_id == 0:  # Exchange
-            src_ip = self.exchange_ip
-            src_port = self.base_port
-            dst_ip = f"{self.agent_base_ip[:-1]}{recipient_id}"
-            dst_port = self.base_port + recipient_id
-        else:  # Agent to Exchange
-            src_ip = f"{self.agent_base_ip[:-1]}{sender_id}"
-            src_port = self.base_port + sender_id
-            dst_ip = self.exchange_ip
-            dst_port = self.base_port
-        
-        # Create packet layers
-        ethernet_header = self._create_ethernet_header(
-            "00:1B:21:C0:8F:E0", "00:1B:21:C0:8F:E1"
-        )
-        ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
-        udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
-        
-        # Combine all layers
-        packet = ethernet_header + ip_header + udp_header + moldudp64_payload
-        
-        return packet
 
-    
     def _create_order_executed_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
         """Create payload for ORDER_EXECUTED messages.
         Protocol format:
@@ -269,35 +225,111 @@ class PCAPExporter:
     
     def log_message(self, timestamp, sender_id: int, 
                    recipient_id: int, message: Dict[str, Any]):
-        """Log a single message as UDP packet in PCAP format."""
+        """Log a message, buffering by timestamp for MoldUDP64 batching."""
         try:
             unix_timestamp = timestamp.timestamp()
             
-            # Create packet with single message
-            packet = self._create_market_data_packet(
-                unix_timestamp, sender_id, recipient_id, message
+            # If buffer is empty, start new buffer
+            if self._buffer_timestamp is None:
+                self._buffer_timestamp = unix_timestamp
+                self._msg_buffer = [(sender_id, recipient_id, message, unix_timestamp)]
+            # If timestamp matches, add to buffer
+            elif unix_timestamp == self._buffer_timestamp:
+                self._msg_buffer.append((sender_id, recipient_id, message, unix_timestamp))
+            else:
+                self._flush_buffer()
+                # Start new buffer
+                self._buffer_timestamp = unix_timestamp
+                self._msg_buffer = [(sender_id, recipient_id, message, unix_timestamp)]
+                
+        except Exception as e:
+            print(f"Error buffering PCAP message: {e}")
+    
+    def _flush_buffer(self):
+        """Flush the current message buffer as a single MoldUDP64 packet."""
+        if not self._msg_buffer:
+            return
+            
+        try:
+            # Use the timestamp of the buffer for the packet
+            timestamp = self._buffer_timestamp
+            if timestamp is None:
+                return
+            
+            # Build MoldUDP64 message blocks
+            message_blocks = []
+            for sender_id, recipient_id, message, _ in self._msg_buffer:
+                msg_type = message.get('msg', 'UNKNOWN')
+                if msg_type == 'ORDER_EXECUTED':
+                    payload = self._create_order_executed_payload(message, timestamp)
+                elif msg_type == 'ORDER_CANCELLED':
+                    payload = self._create_order_cancelled_payload(message, timestamp)
+                else:
+                    continue  # skip unknown message types
+                    
+                message_blocks.append(self._create_moldudp64_message_block(payload))
+            
+            if not message_blocks:
+                self._msg_buffer = []
+                self._buffer_timestamp = None
+                return
+            
+            # Create MoldUDP64 header with correct message count
+            moldudp64_header = self._create_moldudp64_header(self.sequence_number, len(message_blocks))
+            moldudp64_payload = moldudp64_header + b''.join(message_blocks)
+            
+            # Use the sender/recipient of the first message for packet addressing
+            sender_id, recipient_id, _, _ = self._msg_buffer[0]
+            
+            # Determine source and destination
+            if sender_id == 0:  # Exchange
+                src_ip = self.exchange_ip
+                src_port = self.base_port
+                dst_ip = f"{self.agent_base_ip[:-1]}{recipient_id}"
+                dst_port = self.base_port + recipient_id
+            else:  # Agent to Exchange
+                src_ip = f"{self.agent_base_ip[:-1]}{sender_id}"
+                src_port = self.base_port + sender_id
+                dst_ip = self.exchange_ip
+                dst_port = self.base_port
+            
+            # Create packet layers
+            ethernet_header = self._create_ethernet_header(
+                "00:1B:21:C0:8F:E0", "00:1B:21:C0:8F:E1"
             )
+            ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
+            udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
             
-            if packet is None:
-                return  # No valid message, do not write packet
+            # Combine all layers
+            packet = ethernet_header + ip_header + udp_header + moldudp64_payload
             
-            self._write_packet_header(unix_timestamp, len(packet))
-            
+            # Write packet header and data
+            self._write_packet_header(timestamp, len(packet))
             self.pcap_file.write(packet)
             self.pcap_file.flush()
             
             self.packet_count += 1
-            self.message_count += 1
-            self.sequence_number += 1  # Increment sequence number for next packet
+            self.message_count += len(message_blocks)
+            self.sequence_number += 1
+            
+            # Clear buffer
+            self._msg_buffer = []
+            self._buffer_timestamp = None
             
         except Exception as e:
-            print(f"Error creating PCAP packet: {e}")
+            print(f"Error flushing PCAP buffer: {e}")
     
     def maybe_send_seconds_message(self, timestamp):
         unix_timestamp = int(timestamp.timestamp())
         if self.seconds_messages_enabled and unix_timestamp > self.last_seconds_message:
+            # Flush any pending messages before sending seconds message
+            self._flush_buffer()
             self._send_seconds_message(unix_timestamp)
             self.last_seconds_message = unix_timestamp
+    
+    def flush(self):
+        """Manually flush any buffered messages."""
+        self._flush_buffer()
     
     def _send_seconds_message(self, unix_timestamp: int):
         """Send a seconds message to all agents with MoldUDP64 header."""
@@ -348,6 +380,9 @@ class PCAPExporter:
     def close(self):
         """Close the PCAP file."""
         if self.pcap_file:
+            # Flush any remaining buffered messages
+            self._flush_buffer()
+            
             self.pcap_file.close()
             print(f"MoldUDP64 PCAP file saved: {self.pcap_file_path}")
             print(f"Total packets written: {self.packet_count}")
