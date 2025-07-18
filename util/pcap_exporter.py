@@ -39,9 +39,9 @@ class PCAPExporter:
         self.packet_count = 0
         self.message_count = 0
         
-        self.base_port = 50000
+        self.base_port = 21001
         self.exchange_ip = "192.168.1.100"
-        self.agent_base_ip = "192.168.1.101"
+        self.agent_base_ip = "233.113.216.71"
         
         # MoldUDP64 specific fields
         self.session_id = "SESSION01"  # Session identifier (10 bytes)
@@ -113,13 +113,25 @@ class PCAPExporter:
         
         return header
     
-    def _create_udp_header(self, src_port: int, dst_port: int, payload_length: int):
-        """Create UDP header."""
-        src_port = src_port
-        dst_port = dst_port
-        length = 8 + payload_length
+    def _create_udp_header(self, src_port: int, dst_port: int, payload: bytes, src_ip: str, dst_ip: str):
+        """Create UDP header with checksum."""
+        length = 8 + len(payload)
         checksum = 0
-        return struct.pack('!HHHH', src_port, dst_port, length, checksum)
+        # Build UDP header with zero checksum
+        udp_header = struct.pack('!HHHH', src_port, dst_port, length, checksum)
+        # Build pseudo-header
+        src_ip_bytes = socket.inet_aton(src_ip)
+        dst_ip_bytes = socket.inet_aton(dst_ip)
+        placeholder = 0
+        protocol = 17  # UDP
+        udp_length = length
+        pseudo_header = struct.pack('!4s4sBBH', src_ip_bytes, dst_ip_bytes, placeholder, protocol, udp_length)
+        # Concatenate pseudo-header, UDP header, and payload
+        checksum_data = pseudo_header + udp_header + payload
+        checksum = self._calculate_checksum(checksum_data)
+        # Rebuild UDP header with checksum
+        udp_header = struct.pack('!HHHH', src_port, dst_port, length, checksum)
+        return udp_header
     
     def _calculate_checksum(self, data: bytes) -> int:
         """Calculate IP checksum."""
@@ -285,11 +297,11 @@ class PCAPExporter:
             if sender_id == 0:  # Exchange
                 src_ip = self.exchange_ip
                 src_port = self.base_port
-                dst_ip = f"{self.agent_base_ip[:-1]}{recipient_id}"
-                dst_port = self.base_port + recipient_id
+                dst_ip = self.agent_base_ip
+                dst_port = self.base_port
             else:  # Agent to Exchange
-                src_ip = f"{self.agent_base_ip[:-1]}{sender_id}"
-                src_port = self.base_port + sender_id
+                src_ip = self.agent_base_ip
+                src_port = self.base_port
                 dst_ip = self.exchange_ip
                 dst_port = self.base_port
             
@@ -298,7 +310,7 @@ class PCAPExporter:
                 "00:1B:21:C0:8F:E0", "00:1B:21:C0:8F:E1"
             )
             ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
-            udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
+            udp_header = self._create_udp_header(src_port, dst_port, moldudp64_payload, src_ip, dst_ip)
             
             # Combine all layers
             packet = ethernet_header + ip_header + udp_header + moldudp64_payload
@@ -350,15 +362,15 @@ class PCAPExporter:
             # Use a special broadcast IP for seconds messages
             src_ip = self.exchange_ip
             src_port = self.base_port
-            dst_ip = "192.168.1.255"  # Broadcast IP
-            dst_port = self.base_port + 999  # Special port for seconds messages
+            dst_ip = self.agent_base_ip  # Broadcast IP
+            dst_port = self.base_port
             
             # Create packet layers
             ethernet_header = self._create_ethernet_header(
                 "00:1B:21:C0:8F:E0", "FF:FF:FF:FF:FF:FF"  # Broadcast MAC
             )
             ip_header = self._create_ip_header(src_ip, dst_ip, len(moldudp64_payload))
-            udp_header = self._create_udp_header(src_port, dst_port, len(moldudp64_payload))
+            udp_header = self._create_udp_header(src_port, dst_port, moldudp64_payload, src_ip, dst_ip)
             
             # Combine all layers
             packet = ethernet_header + ip_header + udp_header + moldudp64_payload

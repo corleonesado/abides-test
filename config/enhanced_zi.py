@@ -73,7 +73,8 @@ mkt_open = midnight + pd.to_timedelta('09:30:00')
 mkt_close = midnight + pd.to_timedelta('16:00:00')
 kernelStartTime = mkt_open
 kernelStopTime = mkt_close
-defaultComputationDelay = 1000000000
+# defaultComputationDelay = 1000000000
+defaultComputationDelay = 0
 
 # Same symbols setup as sparse_zi_100
 symbols = {
@@ -218,8 +219,10 @@ class ITCHMessageLogger:
                 details.append(f"SIDE={getattr(order, 'direction', 'N/A')}")
                 details.append(f"QTY={getattr(order, 'quantity', 'N/A')}")
                 details.append(f"PRICE={getattr(order, 'limit_price', 'N/A')}")
+
+        elif msg_type == 'DELETE':
         
-        elif msg_type == 'ORDER_EXECUTED':
+        # elif msg_type == 'ORDER_EXECUTED':
             order = msg_body.get('order')
             if order:
                 details.append(f"SYMBOL={getattr(order, 'symbol', 'N/A')}")
