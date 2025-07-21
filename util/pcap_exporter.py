@@ -53,6 +53,9 @@ class PCAPExporter:
         self._msg_buffer = []
         self._buffer_timestamp = None
         
+        # Track last MoldUDP64 packet send time for heartbeat (simulation time)
+        self._last_moldudp64_sent = None
+
         print(f"PCAP exporter initialized: {self.pcap_file_path}")
     
     def _write_pcap_header(self):
@@ -324,6 +327,9 @@ class PCAPExporter:
             self.message_count += len(message_blocks)
             self.sequence_number += 1
             
+            # Update last MoldUDP64 sent time (simulation time)
+            self._last_moldudp64_sent = timestamp
+            
             # Clear buffer
             self._msg_buffer = []
             self._buffer_timestamp = None
@@ -388,6 +394,38 @@ class PCAPExporter:
             
         except Exception as e:
             print(f"Error sending seconds message: {e}")
+    
+    def check_and_send_heartbeat(self, current_sim_time):
+        """Send a heartbeat UDP packet if no MoldUDP64 packet has been sent in the last 100ms of simulation time."""
+        timestamp = current_sim_time.timestamp()
+        if self._last_moldudp64_sent is None:
+            self._last_moldudp64_sent = timestamp
+        if (timestamp - self._last_moldudp64_sent) >= 0.1:
+            self._send_heartbeat_packet(current_sim_time)
+            self._last_moldudp64_sent = timestamp
+
+    def _send_heartbeat_packet(self, timestamp):
+        """Send a UDP heartbeat packet as an empty MoldUDP64 packet (message count 0)."""
+        try:
+            # Create MoldUDP64 header with message count 0
+            moldudp64_header = self._create_moldudp64_header(self.sequence_number, 0)
+            payload = moldudp64_header  # No message blocks
+            src_ip = self.exchange_ip
+            dst_ip = self.agent_base_ip
+            src_port = self.base_port
+            dst_port = self.base_port
+            ethernet_header = self._create_ethernet_header(
+                "00:1B:21:C0:8F:E0", "FF:FF:FF:FF:FF:FF"  # Broadcast MAC
+            )
+            ip_header = self._create_ip_header(src_ip, dst_ip, len(payload))
+            udp_header = self._create_udp_header(src_port, dst_port, payload, src_ip, dst_ip)
+            packet = ethernet_header + ip_header + udp_header + payload
+            self._write_packet_header(timestamp.timestamp(), len(packet))
+            self.pcap_file.write(packet)
+            self.pcap_file.flush()
+            print(f"Heartbeat (empty MoldUDP64) packet sent at {timestamp}")
+        except Exception as e:
+            print(f"Error sending heartbeat packet: {e}")
     
     def close(self):
         """Close the PCAP file."""

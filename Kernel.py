@@ -228,6 +228,7 @@ class Kernel:
         # Send seconds message even if no log message is written
         if hasattr(self, 'pcap_exporter') and self.pcap_exporter is not None:
             self.pcap_exporter.maybe_send_seconds_message(self.currentTime)
+            self.pcap_exporter.check_and_send_heartbeat(self.currentTime)
 
         msg_recipient, msg_type, msg = event
         print("EVENT",  msg_recipient, msg_type, msg,self.currentTime)
