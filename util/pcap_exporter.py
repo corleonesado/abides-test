@@ -325,7 +325,7 @@ class PCAPExporter:
             
             self.packet_count += 1
             self.message_count += len(message_blocks)
-            self.sequence_number += 1
+            self.sequence_number += len(message_blocks)
             
             # Update last MoldUDP64 sent time (simulation time)
             self._last_moldudp64_sent = timestamp
@@ -407,8 +407,8 @@ class PCAPExporter:
     def _send_heartbeat_packet(self, timestamp):
         """Send a UDP heartbeat packet as an empty MoldUDP64 packet (message count 0)."""
         try:
-            # Create MoldUDP64 header with message count 0
-            moldudp64_header = self._create_moldudp64_header(self.sequence_number, 0)
+            # Create MoldUDP64 header with sequence number 1 and message count 0
+            moldudp64_header = self._create_moldudp64_header(1, 0)
             payload = moldudp64_header  # No message blocks
             src_ip = self.exchange_ip
             dst_ip = self.agent_base_ip
