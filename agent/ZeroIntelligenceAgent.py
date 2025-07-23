@@ -39,7 +39,7 @@ class ZeroIntelligenceAgent(TradingAgent):
         self.prev_wake_time = None
 
         self.theta = [int(x) for x in sorted(
-            np.round(self.random_state.normal(loc=0, scale=sqrt(sigma_pv), size=(q_max * 2))).tolist(),
+            np.round(self.random_state.normal(loc=0, scale=sqrt(sigma_pv), size=(q_max * 2)+10)).tolist(),
             reverse=True)]
 
     def kernelStarting(self, startTime):
