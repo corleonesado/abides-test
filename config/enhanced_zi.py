@@ -302,6 +302,31 @@ order_logger = OrderLogger(log_dir)
 pcap_exporter = PCAPExporter(log_dir)
 kernel.pcap_exporter = pcap_exporter
 
+# Send an initialization PCAP packet
+init_message = {
+    'msg': 'ORDER_BOOK_DIRECTORY',
+    'order_book_dir': {
+        'order_book_id': 70796,
+        'instrument': 'AKBNK.E',
+        'long_name': 'AKBANK',
+        'isin': 'TRAAKBNK91N6',
+        'financial_product': 5,
+        'trading_currency': 'TRY',
+        'price_decimals': 3,
+        'nominal_decimals': 0
+    }
+}
+pcap_exporter.log_message(
+    timestamp=kernelStartTime,
+    sender_id=0,  # Exchange
+    recipient_id=999,  # Broadcast to all
+    message=init_message
+)
+
+# Force flush the buffer to write the packet immediately
+print("Flushing PCAP buffer...")
+pcap_exporter.flush()
+
 # Store original kernel sendMessage function
 original_sendMessage = kernel.sendMessage
 

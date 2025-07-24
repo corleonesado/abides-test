@@ -228,7 +228,64 @@ class PCAPExporter:
             b'D', timestamp_ns, order_id, order_book_id, side.encode('utf-8')
         )
         return payload
-    
+
+    def _create_order_book_directory_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
+        """Create payload for ORDER_BOOK_DIRECTORY messages.
+        Protocol format:
+        - Message Type (1 byte): "R"
+        - Timestamp Nanoseconds (4 bytes): Numeric nanoseconds portion
+        - Order Book ID (4 bytes): Numeric identifier of the order book
+        - Instrument (32 bytes): Alpha, short name of the security
+        - Long Name (32 bytes): Alpha, human-readable name
+        - ISIN (12 bytes): Alpha ISIN code
+        - Financial Product (1 byte): Numeric code for financial product
+        - Trading Currency (3 bytes): Alpha currency code
+        - Price Decimals (2 bytes): Numeric
+        - Nominal Value Decimals (2 bytes): Numeric
+        - Odd Lot Size (4 bytes): Numeric
+        - Round Lot Size (4 bytes): Numeric
+        - Block Lot Size (4 bytes): Numeric
+        - Nominal Value (8 bytes): Numeric
+        - Number of Legs (1 byte): Numeric
+        - Underlying Order Book ID (4 bytes): Numeric
+        - Strike Price (4 bytes): Numeric
+        - Expiration Date (4 bytes): Numeric YYYYMMDD
+        - Strike Price Decimals (2 bytes): Numeric
+        - Put or Call (1 byte): Numeric
+        - Ranking Type (1 byte): Numeric
+        """
+        ob = msg_body.get('order_book_dir')
+        if not ob:
+            return b"ORDER_BOOK_DIR|EMPTY"
+
+        timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000
+
+        payload = struct.pack(
+            '<cII32s32s12sB3sHHIIIQBIIIHBB',
+            b'R',
+            timestamp_ns,
+            ob.get('order_book_id', 0),
+            ob.get('instrument', '').encode('utf-8').ljust(32, b'\x00'),
+            ob.get('long_name', '').encode('utf-8').ljust(32, b'\x00'),
+            ob.get('isin', '').encode('utf-8').ljust(12, b'\x00'),
+            ob.get('financial_product', 0),
+            ob.get('trading_currency', '').encode('utf-8').ljust(3, b'\x00'),
+            ob.get('price_decimals', 0),
+            ob.get('nominal_decimals', 0),
+            ob.get('odd_lot_size', 0),
+            ob.get('round_lot_size', 0),
+            ob.get('block_lot_size', 0),
+            ob.get('nominal_value', 0),
+            ob.get('num_legs', 0),
+            ob.get('underlying_order_book_id', 0),
+            ob.get('strike_price', 0),
+            ob.get('expiration_date', 0),
+            ob.get('strike_price_decimals', 0),
+            ob.get('put_or_call', 0),
+            ob.get('ranking_type', 1)
+        )
+        return payload
+
     def _create_seconds_message_payload(self, unix_timestamp: int) -> bytes:
         """Create ITCH Seconds Message payload.
         Format: T + 4-byte Unix timestamp
@@ -279,6 +336,8 @@ class PCAPExporter:
                     payload = self._create_order_executed_payload(message, timestamp)
                 elif msg_type == 'ORDER_CANCELLED':
                     payload = self._create_order_cancelled_payload(message, timestamp)
+                elif msg_type == 'ORDER_BOOK_DIRECTORY':
+                    payload = self._create_order_book_directory_payload(message, timestamp)
                 else:
                     continue  # skip unknown message types
                     
