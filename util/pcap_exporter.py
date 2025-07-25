@@ -171,7 +171,7 @@ class PCAPExporter:
         - Order ID (8 bytes): Numeric order ID
         - Order book ID (4 bytes): Numeric order book identifier
         - Side (1 byte): "B" for buy, "S" for sell
-        - Executed Quantity (8 bytes): Numeric quantity being executed
+        - Quantity (8 bytes): Numeric quantity being executed
         - Match ID (8 bytes): Numeric system-assigned match ID
         - Combo Group ID (4 bytes): Numeric combo group identifier
         - Reserved (7 bytes): Reserved field
@@ -187,7 +187,7 @@ class PCAPExporter:
         side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
         
         # Get executed quantity (default to 1 if not available)
-        executed_quantity = msg_body.get('executed_quantity', 1)
+        quantity = getattr(order, 'quantity', 1)
         
         # Get match ID (default to 0 if not available)
         match_id = msg_body.get('match_id', 0)
@@ -199,7 +199,7 @@ class PCAPExporter:
         timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
         
         payload = struct.pack('<cIQIcQQI7s7s', 
-            b'E', timestamp_ns, order_id, order_book_id, side.encode('utf-8'),executed_quantity, match_id, combo_group_id, b'\x00'*7, b'\x00'*7
+            b'E', timestamp_ns, order_id, order_book_id, side.encode('utf-8'),quantity, match_id, combo_group_id, b'\x00'*7, b'\x00'*7
         )
         return payload
     
