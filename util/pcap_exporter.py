@@ -203,6 +203,47 @@ class PCAPExporter:
         )
         return payload
     
+    def _create_order_add_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
+        """Create payload for ORDER_ADD messages (Add Order Message).
+        Protocol format:
+        - Message Type (1 byte): "A"
+        - Timestamp Nanoseconds (4 bytes): Numeric nanoseconds portion
+        - Order ID (8 bytes): Numeric order identifier (unique per order book and side)
+        - Order Book ID (4 bytes): Numeric order book identifier
+        - Side (1 byte): "B" for buy, "S" for sell
+        - Ranking Sequence Number (4 bytes): Numeric transaction-based sequential number starting from 1
+        - Quantity (8 bytes): Numeric visible quantity of the order (0 for undisclosed)
+        - Price (4 bytes): Numeric display price of the new order
+        - Order Attributes (2 bytes): Numeric additional order attributes (0=Not applicable, 8192=Bait/implied)
+        - Lot Type (1 byte): Numeric lot type (2=Round Lot)
+        - Ranking Time (8 bytes): Numeric ranking timestamp in nanoseconds
+        """
+        order = msg_body.get('order')
+        if not order:
+            return b"ORDER_ADD|NO_ORDER"
+        
+        # Extract order details
+        order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
+        order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
+        side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
+        ranking_sequence = msg_body.get('ranking_sequence', 1)
+        quantity = getattr(order, 'quantity', 1)
+        price = int(getattr(order, 'limit_price', 0) * 10000) if hasattr(order, 'limit_price') else 0
+        order_attributes = msg_body.get('order_attributes', 0)
+        lot_type = msg_body.get('lot_type', 2)
+        
+        # Get ranking time (use current timestamp in nanoseconds)
+        ranking_time = int(timestamp * 1_000_000_000)
+        
+        # Get timestamp nanoseconds from the timestamp parameter
+        timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
+        
+        payload = struct.pack('<cIQIcIQIHBQ', 
+            b'A', timestamp_ns, order_id, order_book_id, side.encode('utf-8'),
+            ranking_sequence, quantity, price, order_attributes, lot_type, ranking_time
+        )
+        return payload
+    
     def _create_order_cancelled_payload(self, msg_body: Dict[str, Any], timestamp) -> bytes:
         """Create payload for ORDER_CANCELLED messages (Order Delete Message).
         Protocol format:
@@ -332,7 +373,9 @@ class PCAPExporter:
             message_blocks = []
             for sender_id, recipient_id, message, _ in self._msg_buffer:
                 msg_type = message.get('msg', 'UNKNOWN')
-                if msg_type == 'ORDER_EXECUTED':
+                if msg_type == 'ORDER_ACCEPTED':
+                    payload = self._create_order_add_payload(message, timestamp)
+                elif msg_type == 'ORDER_EXECUTED':
                     payload = self._create_order_executed_payload(message, timestamp)
                 elif msg_type == 'ORDER_CANCELLED':
                     payload = self._create_order_cancelled_payload(message, timestamp)
