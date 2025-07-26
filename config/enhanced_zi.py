@@ -216,7 +216,7 @@ class ITCHMessageLogger:
             order = msg_body.get('order')
             if order:
                 details.append(f"SYMBOL={getattr(order, 'symbol', 'N/A')}")
-                details.append(f"SIDE={getattr(order, 'direction', 'N/A')}")
+                details.append(f"SIDE={'BUY' if getattr(order, 'is_buy_order', None) else 'SELL' if getattr(order, 'is_buy_order', None) is False else 'N/A'}")
                 details.append(f"QTY={getattr(order, 'quantity', 'N/A')}")
                 details.append(f"PRICE={getattr(order, 'limit_price', 'N/A')}")
 
@@ -281,7 +281,7 @@ class OrderLogger:
         ts_str = str(timestamp)
         
         order_details = f"SYMBOL={getattr(order, 'symbol', 'N/A')} | "
-        order_details += f"SIDE={getattr(order, 'direction', 'N/A')} | "
+        order_details += f"SIDE={'BUY' if getattr(order, 'is_buy_order', None) else 'SELL' if getattr(order, 'is_buy_order', None) is False else 'N/A'} | "
         order_details += f"QTY={getattr(order, 'quantity', 'N/A')} | "
         order_details += f"PRICE={getattr(order, 'limit_price', 'N/A')}"
         
