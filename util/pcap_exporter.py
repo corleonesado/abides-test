@@ -184,7 +184,7 @@ class PCAPExporter:
         # Extract order details
         order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
         order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
-        side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
+        side = 'B' if getattr(order, 'is_buy_order', False) else 'S'  # True = buy, False = sell
         
         # Get executed quantity (default to 1 if not available)
         quantity = getattr(order, 'quantity', 1)
@@ -225,7 +225,7 @@ class PCAPExporter:
         # Extract order details
         order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
         order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
-        side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
+        side = 'B' if getattr(order, 'is_buy_order', False) else 'S'  # True = buy, False = sell
         ranking_sequence = msg_body.get('ranking_sequence', 1)
         quantity = getattr(order, 'quantity', 1)
         price = int(getattr(order, 'limit_price', 0) * 10000) if hasattr(order, 'limit_price') else 0
@@ -260,7 +260,7 @@ class PCAPExporter:
         # Extract order details
         order_id = getattr(order, 'order_id', self.DEFAULT_ORDER_ID)
         order_book_id = getattr(order, 'order_book_id', self.AKBANK_ORDER_BOOK_ID)
-        side = 'B' if getattr(order, 'direction', False) else 'S'  # True = buy, False = sell
+        side = 'B' if getattr(order, 'is_buy_order', False) else 'S'  # True = buy, False = sell
         
         # Get timestamp nanoseconds from the timestamp parameter
         timestamp_ns = int(timestamp * 1_000_000_000) % 1_000_000_000  # Nanoseconds portion
