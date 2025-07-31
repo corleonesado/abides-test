@@ -440,12 +440,19 @@ class PCAPExporter:
             print(f"Error flushing PCAP buffer: {e}")
     
     def maybe_send_seconds_message(self, timestamp):
-        unix_timestamp = int(timestamp.timestamp())
-        if self.seconds_messages_enabled and unix_timestamp > self.last_seconds_message:
+        # Get the floor of the current second
+        current_second = int(timestamp.timestamp())
+
+        # Check if we've crossed into a new second
+        if self.seconds_messages_enabled and current_second > self.last_seconds_message:
             # Flush any pending messages before sending seconds message
             self._flush_buffer()
-            self._send_seconds_message(unix_timestamp)
-            self.last_seconds_message = unix_timestamp
+            # Send messages for any skipped seconds
+            if self.last_seconds_message != 0: 
+                for second in range(self.last_seconds_message + 1, current_second + 1):
+                    self._send_seconds_message(second)
+
+            self.last_seconds_message = current_second
     
     def flush(self):
         """Manually flush any buffered messages."""
