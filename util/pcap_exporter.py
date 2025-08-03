@@ -55,6 +55,9 @@ class PCAPExporter:
         
         # Track last MoldUDP64 packet send time for heartbeat (simulation time)
         self._last_moldudp64_sent = None
+        self.last_heartbeat_sent = 0  # Track last heartbeat interval we sent
+        self.heartbeat_enabled = True  # Enable/disable heartbeats
+        self.heartbeat_interval = 0.1  # Heartbeat interval in seconds (100ms)
 
         print(f"PCAP exporter initialized: {self.pcap_file_path}")
     
@@ -504,14 +507,36 @@ class PCAPExporter:
         except Exception as e:
             print(f"Error sending seconds message: {e}")
     
-    def check_and_send_heartbeat(self, current_sim_time):
-        """Send a heartbeat UDP packet if no MoldUDP64 packet has been sent in the last 100ms of simulation time."""
-        timestamp = current_sim_time.timestamp()
+    def maybe_send_heartbeat(self, timestamp):
+        """Send heartbeat if no message has been sent within the heartbeat interval."""
+        if not self.heartbeat_enabled:
+            return
+            
+        current_time = timestamp.timestamp()
+        
+        # Initialize last sent time if this is the first call
         if self._last_moldudp64_sent is None:
-            self._last_moldudp64_sent = timestamp
-        if (timestamp - self._last_moldudp64_sent) >= 0.1:
-            self._send_heartbeat_packet(current_sim_time)
-            self._last_moldudp64_sent = timestamp
+            self._last_moldudp64_sent = current_time
+            return
+        
+        # Calculate how much time has passed since last message
+        time_since_last_message = current_time - self._last_moldudp64_sent
+        
+        # If we've exceeded the heartbeat interval, send heartbeats for all missed intervals
+        if time_since_last_message >= self.heartbeat_interval:
+            # Flush any pending messages before sending heartbeats
+            self._flush_buffer()
+            
+            # Calculate how many heartbeat intervals we've missed
+            missed_intervals = int(time_since_last_message / self.heartbeat_interval)
+            
+            # Send heartbeats for each missed interval
+            for i in range(1, missed_intervals + 1):
+                heartbeat_time = self._last_moldudp64_sent + (i * self.heartbeat_interval)
+                self._send_heartbeat_packet(heartbeat_time)
+            
+            # Update the last sent time to the last heartbeat we sent
+            self._last_moldudp64_sent = self._last_moldudp64_sent + (missed_intervals * self.heartbeat_interval)
 
     def _send_heartbeat_packet(self, timestamp):
         """Send a UDP heartbeat packet as an empty MoldUDP64 packet (message count 0)."""
@@ -529,7 +554,7 @@ class PCAPExporter:
             ip_header = self._create_ip_header(src_ip, dst_ip, len(payload))
             udp_header = self._create_udp_header(src_port, dst_port, payload, src_ip, dst_ip)
             packet = ethernet_header + ip_header + udp_header + payload
-            self._write_packet_header(timestamp.timestamp(), len(packet))
+            self._write_packet_header(timestamp, len(packet))
             self.pcap_file.write(packet)
             self.pcap_file.flush()
             print(f"Heartbeat (empty MoldUDP64) packet sent at {timestamp}")
