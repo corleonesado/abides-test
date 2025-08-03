@@ -1,3 +1,5 @@
+.vscode/
+.vxnotes/
 *.png
 __pycache__/
 batch_output/
