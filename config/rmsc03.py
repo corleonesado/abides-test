@@ -24,6 +24,9 @@ from agent.ValueAgent import ValueAgent
 from agent.market_makers.AdaptiveMarketMakerAgent import AdaptiveMarketMakerAgent
 from agent.examples.MomentumAgent import MomentumAgent
 from agent.execution.POVExecutionAgent import POVExecutionAgent
+from agent.LiveOrderManager import LiveOrderManager
+from util.ouch_logger import OUCHLogger
+from util.pcap_exporter import PCAPExporter
 from model.LatencyModel import LatencyModel
 
 ########################################################################################################################
@@ -335,6 +338,34 @@ agent_count += 1
 
 kernel = Kernel("RMSC03 Kernel", random_state=np.random.RandomState(seed=np.random.randint(low=0, high=2 ** 32,
                                                                                                   dtype='uint64')))
+
+# Initialize OUCH logger and PCAP exporter
+ouch_logger = OUCHLogger(args.log_dir)
+pcap_exporter = PCAPExporter(args.log_dir)
+
+# Add a user agent for live orders
+user_agent_id = agent_count  # Use next available ID
+user_agent = LiveOrderManager(
+    kernel=kernel,
+    agent_id=user_agent_id,
+    name="USER",
+    type="USER",
+    random_state=np.random.RandomState(seed=kernel.random_state.randint(low=0, high=2**32)),
+    log_dir=args.log_dir,
+    ouch_logger=ouch_logger,
+    pcap_exporter=pcap_exporter
+)
+agents.append(user_agent)
+agent_count += 1
+kernel.live_order_manager = user_agent
+
+print(f"Total agents: {agent_count}")
+print(f"Live Order Manager initialized! Commands: BUY <symbol> <quantity> <price> - Place buy order")
+print(f"SELL <symbol> <quantity> <price> - Place sell order")
+print(f"CANCEL <order_id> - Cancel order")
+print(f"STATUS - Show current market status")
+print(f"QUIT - Exit simulation")
+print(f"Type commands during simulation...")
 
 kernelStartTime = historical_date
 kernelStopTime = mkt_close + pd.to_timedelta('00:01:00')

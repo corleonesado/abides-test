@@ -7,6 +7,7 @@ from util.util import log_print
 
 from copy import deepcopy
 import sys
+import pandas as pd
 
 # The TradingAgent class (via FinancialAgent, via Agent) is intended as the
 # base class for all trading agents (i.e. not things like exchanges) in a
@@ -283,6 +284,10 @@ class TradingAgent(FinancialAgent):
           
         self.setWakeup(wakeup_time)
 
+
+  def getWakeFrequency(self):
+    """Default wake frequency for trading agents. Subclasses should override this method."""
+    return pd.Timedelta('1s')  # Default to 1 second
 
   # Used by any Trading Agent subclass to query the last trade price for a symbol.
   # This activity is not logged.

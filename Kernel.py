@@ -189,7 +189,41 @@ class Kernel:
       # the kernel stop time is reached.
       data = []
       import itertools
+      import threading
+      import queue
+      
+      # Set up live order input thread
+      input_queue = queue.Queue()
+      input_thread = None
+      
+      # Check if we have a live order manager
+      if hasattr(self, 'live_order_manager') and self.live_order_manager:
+        def input_handler():
+          while True:
+            try:
+              command = input()
+              if command.strip():
+                input_queue.put(command.strip())
+            except EOFError:
+              break
+        
+        input_thread = threading.Thread(target=input_handler, daemon=True)
+        input_thread.start()
+        print("Live order input enabled. Type commands during simulation...")
+      
       while not self.messages.empty() and self.currentTime and (self.currentTime <= self.stopTime):
+        # Process live order commands if any
+        if hasattr(self, 'live_order_manager') and self.live_order_manager:
+          try:
+            while not input_queue.empty():
+              command = input_queue.get_nowait()
+              should_exit = self.live_order_manager.process_command(command)
+              if should_exit:
+                print("Exiting simulation due to QUIT command...")
+                return self.custom_state
+          except queue.Empty:
+            pass
+        
         # Get the next message in timestamp order (delivery time) and extract it.
         print("+---+-++--++-+-------------------------------+-----------------+-")
         book_bids= self.agents[0].order_books[list(self.agents[0].order_books.keys())[0]].getInsideBids(3)

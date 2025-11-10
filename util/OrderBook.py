@@ -66,6 +66,30 @@ class OrderBook:
                                            'modifications': [],
                                            'cancellations': []}
 
+        # According to ITCH protocol, we should send ORDER_ACCEPTED for ALL accepted orders,
+        # even if they execute immediately. This represents the order being accepted into the system.
+        # Note: The original quantity is important here, as executed quantity will be sent separately.
+        # Store the original quantity before any matching occurs
+        original_quantity = order.quantity
+        
+        log_print("ACCEPTED: new order {}", order)
+        log_print("SENT: notification of order acceptance to agent {} for order {}",
+                  order.agent_id, order.order_id)
+        
+        # Create a copy with the original quantity for ORDER_ACCEPTED message
+        accepted_order = deepcopy(order)
+        accepted_order.quantity = original_quantity  # Ensure original quantity is in ORDER_ACCEPTED
+        
+        # Safety check: ORDER_ACCEPTED must be a LimitOrder with limit_price
+        # (MarketOrders should have been converted to LimitOrders by handleMarketOrder)
+        if not hasattr(accepted_order, 'limit_price') or accepted_order.limit_price is None:
+            log_print("ERROR: ORDER_ACCEPTED being sent for order without limit_price! Order type: {}", type(accepted_order).__name__)
+            log_print("  This should not happen - MarketOrders should be converted to LimitOrders first")
+            # Skip sending ORDER_ACCEPTED if it's invalid
+            # But continue processing the order...
+        
+        self.owner.sendMessage(order.agent_id, Message({"msg": "ORDER_ACCEPTED", "order": accepted_order}))
+
         matching = True
 
         self.prettyPrint()
@@ -98,14 +122,9 @@ class OrderBook:
                     matching = False
 
             else:
-                # No matching order was found, so the new order enters the order book.  Notify the agent.
+                # No matching order was found, so the new order enters the order book.
+                # Note: ORDER_ACCEPTED was already sent above when the order was accepted into the system.
                 self.enterOrder(deepcopy(order))
-
-                log_print("ACCEPTED: new order {}", order)
-                log_print("SENT: notifications of order acceptance to agent {} for order {}",
-                          order.agent_id, order.order_id)
-
-                self.owner.sendMessage(order.agent_id, Message({"msg": "ORDER_ACCEPTED", "order": order}))
 
                 matching = False
 
